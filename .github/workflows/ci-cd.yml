@@ -93,3 +93,50 @@ jobs:
 
       - name: Verify Artifact
         run: ls -la dist/
+
+  # JOB 4: DEPLOY TO AZURE VM
+  deploy-feature:
+    name: Deploy Dashboard to Azure VM
+    needs: download-artifact
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/dashboard'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Build Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nextops-dashboard-build
+          path: dist/
+
+      - name: Install Nginx on Azure VM
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          password: ${{ secrets.VM_PASSWORD }}
+          script: |
+            sudo apt-get update
+            sudo apt-get install -y nginx
+            sudo systemctl enable nginx
+            sudo systemctl start nginx
+
+      - name: Copy Dashboard Files
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          password: ${{ secrets.VM_PASSWORD }}
+          source: "dist/*"
+          target: "/tmp/nextops-dashboard"
+
+      - name: Deploy Dashboard
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          password: ${{ secrets.VM_PASSWORD }}
+          script: |
+            sudo mkdir -p /var/www/html
+            sudo cp -r /tmp/nextops-dashboard/. /var/www/html/
+            sudo systemctl reload nginx
+            echo "Dashboard deployed successfully"
