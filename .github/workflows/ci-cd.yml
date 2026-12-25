@@ -228,7 +228,7 @@ jobs:
     runs-on: ubuntu-latest
 
     environment:
-      name: PROD
+      name: production
 
     env:
       PROD_HOST: ${{ secrets.PROD_HOST }}
