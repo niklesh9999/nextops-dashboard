@@ -81,60 +81,6 @@ jobs:
           path: dist/
           retention-days: 5
 
-  # ---------------- DEV DEPLOYMENT ----------------
-  deploy-dev:
-    name: Deploy to DEV
-    needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Download Build Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: nextops-dashboard-build
-          path: dist/
-
-      - name: Install Nginx on DEV VM
-        uses: appleboy/ssh-action@v1.2.2
-        with:
-          host: ${{ secrets.VM_HOST }}
-          username: ${{ secrets.VM_USER }}
-          password: ${{ secrets.VM_PASSWORD }}
-          port: 22
-          script: |
-            sudo apt-get update
-            sudo apt-get install nginx -y
-            sudo systemctl enable nginx
-            sudo systemctl start nginx
-
-      - name: Copy Build to DEV VM
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.VM_HOST }}
-          username: ${{ secrets.VM_USER }}
-          password: ${{ secrets.VM_PASSWORD }}
-          port: 22
-          source: "dist/*"
-          target: "/tmp/nextops-dashboard"
-          strip_components: 1
-
-      - name: Deploy DEV Application
-        uses: appleboy/ssh-action@v1.2.2
-        with:
-          host: ${{ secrets.VM_HOST }}
-          username: ${{ secrets.VM_USER }}
-          password: ${{ secrets.VM_PASSWORD }}
-          port: 22
-          script: |
-            sudo mkdir -p /var/www/html
-            sudo rm -rf /var/www/html/*
-            sudo cp -r /tmp/nextops-dashboard/. /var/www/html/
-            sudo chown -R www-data:www-data /var/www/html
-            sudo nginx -t
-            sudo systemctl reload nginx
-            echo "NextOps DEV Dashboard deployed successfully"
-
   # ---------------- QA DEPLOYMENT ----------------
   deploy-qa:
     name: Deploy to QA
@@ -145,6 +91,11 @@ jobs:
     environment:
       name: QA
 
+    env:
+      QA_HOST: ${{ secrets.QA_HOST }}
+      QA_USERNAME: ${{ secrets.QA_USERNAME }}
+      QA_PASSWORD: ${{ secrets.QA_PASSWORD }}
+
     steps:
       - name: Download Build Artifact
         uses: actions/download-artifact@v4
@@ -152,6 +103,7 @@ jobs:
           name: nextops-dashboard-build
           path: dist/
 
+      # Verify that QA secrets are available
       - name: Verify QA Secrets
         run: |
           if [ -z "$QA_HOST" ]; then
@@ -170,17 +122,14 @@ jobs:
           fi
 
           echo "QA secrets are available"
-        env:
-          QA_HOST: ${{ secrets.QA_HOST }}
-          QA_USERNAME: ${{ secrets.QA_USERNAME }}
-          QA_PASSWORD: ${{ secrets.QA_PASSWORD }}
 
+      # Install Nginx on QA VM
       - name: Install Nginx on QA VM
         uses: appleboy/ssh-action@v1.2.2
         with:
-          host: ${{ secrets.QA_HOST }}
-          username: ${{ secrets.QA_USERNAME }}
-          password: ${{ secrets.QA_PASSWORD }}
+          host: ${{ env.QA_HOST }}
+          username: ${{ env.QA_USERNAME }}
+          password: ${{ env.QA_PASSWORD }}
           port: 22
           script: |
             sudo apt-get update
@@ -188,23 +137,25 @@ jobs:
             sudo systemctl enable nginx
             sudo systemctl start nginx
 
+      # Copy React build to QA VM
       - name: Copy Build to QA VM
         uses: appleboy/scp-action@v0.1.7
         with:
-          host: ${{ secrets.QA_HOST }}
-          username: ${{ secrets.QA_USERNAME }}
-          password: ${{ secrets.QA_PASSWORD }}
+          host: ${{ env.QA_HOST }}
+          username: ${{ env.QA_USERNAME }}
+          password: ${{ env.QA_PASSWORD }}
           port: 22
           source: "dist/*"
           target: "/tmp/nextops-dashboard"
           strip_components: 1
 
+      # Deploy application
       - name: Deploy QA Application
         uses: appleboy/ssh-action@v1.2.2
         with:
-          host: ${{ secrets.QA_HOST }}
-          username: ${{ secrets.QA_USERNAME }}
-          password: ${{ secrets.QA_PASSWORD }}
+          host: ${{ env.QA_HOST }}
+          username: ${{ env.QA_USERNAME }}
+          password: ${{ env.QA_PASSWORD }}
           port: 22
           script: |
             sudo mkdir -p /var/www/html
@@ -213,4 +164,5 @@ jobs:
             sudo chown -R www-data:www-data /var/www/html
             sudo nginx -t
             sudo systemctl reload nginx
+
             echo "NextOps QA Dashboard deployed successfully"
