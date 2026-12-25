@@ -19,7 +19,7 @@ permissions:
 
 jobs:
 
-  # SECURITY SCAN
+  # ---------------- SECURITY SCAN ----------------
   security-scan:
     name: Security Scan
     runs-on: ubuntu-latest
@@ -52,7 +52,7 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
 
-  # BUILD
+  # ---------------- BUILD ----------------
   build:
     name: Build React Application
     needs: security-scan
@@ -81,7 +81,7 @@ jobs:
           path: dist/
           retention-days: 5
 
-  # DEV DEPLOYMENT
+  # ---------------- DEV DEPLOYMENT ----------------
   deploy-dev:
     name: Deploy to DEV
     needs: build
@@ -101,6 +101,7 @@ jobs:
           host: ${{ secrets.VM_HOST }}
           username: ${{ secrets.VM_USER }}
           password: ${{ secrets.VM_PASSWORD }}
+          port: 22
           script: |
             sudo apt-get update
             sudo apt-get install nginx -y
@@ -113,6 +114,7 @@ jobs:
           host: ${{ secrets.VM_HOST }}
           username: ${{ secrets.VM_USER }}
           password: ${{ secrets.VM_PASSWORD }}
+          port: 22
           source: "dist/*"
           target: "/tmp/nextops-dashboard"
           strip_components: 1
@@ -123,6 +125,7 @@ jobs:
           host: ${{ secrets.VM_HOST }}
           username: ${{ secrets.VM_USER }}
           password: ${{ secrets.VM_PASSWORD }}
+          port: 22
           script: |
             sudo mkdir -p /var/www/html
             sudo rm -rf /var/www/html/*
@@ -132,13 +135,15 @@ jobs:
             sudo systemctl reload nginx
             echo "NextOps DEV Dashboard deployed successfully"
 
-  # QA DEPLOYMENT
+  # ---------------- QA DEPLOYMENT ----------------
   deploy-qa:
     name: Deploy to QA
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0'
     runs-on: ubuntu-latest
-    environment: QA
+
+    environment:
+      name: QA
 
     steps:
       - name: Download Build Artifact
@@ -147,12 +152,36 @@ jobs:
           name: nextops-dashboard-build
           path: dist/
 
+      - name: Verify QA Secrets
+        run: |
+          if [ -z "$QA_HOST" ]; then
+            echo "ERROR: QA_HOST secret is empty"
+            exit 1
+          fi
+
+          if [ -z "$QA_USERNAME" ]; then
+            echo "ERROR: QA_USERNAME secret is empty"
+            exit 1
+          fi
+
+          if [ -z "$QA_PASSWORD" ]; then
+            echo "ERROR: QA_PASSWORD secret is empty"
+            exit 1
+          fi
+
+          echo "QA secrets are available"
+        env:
+          QA_HOST: ${{ secrets.QA_HOST }}
+          QA_USERNAME: ${{ secrets.QA_USERNAME }}
+          QA_PASSWORD: ${{ secrets.QA_PASSWORD }}
+
       - name: Install Nginx on QA VM
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.QA_HOST }}
           username: ${{ secrets.QA_USERNAME }}
           password: ${{ secrets.QA_PASSWORD }}
+          port: 22
           script: |
             sudo apt-get update
             sudo apt-get install nginx -y
@@ -165,6 +194,7 @@ jobs:
           host: ${{ secrets.QA_HOST }}
           username: ${{ secrets.QA_USERNAME }}
           password: ${{ secrets.QA_PASSWORD }}
+          port: 22
           source: "dist/*"
           target: "/tmp/nextops-dashboard"
           strip_components: 1
@@ -175,6 +205,7 @@ jobs:
           host: ${{ secrets.QA_HOST }}
           username: ${{ secrets.QA_USERNAME }}
           password: ${{ secrets.QA_PASSWORD }}
+          port: 22
           script: |
             sudo mkdir -p /var/www/html
             sudo rm -rf /var/www/html/*
