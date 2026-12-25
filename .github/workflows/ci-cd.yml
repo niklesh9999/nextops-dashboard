@@ -1,6 +1,7 @@
 
 name: NextOps Dashboard CI-CD
 
+
 on:
   push:
     branches:
