@@ -1,0 +1,290 @@
+
+name: NextOps Dashboard CI-CD
+
+
+on:
+  push:
+    branches:
+      - feature/dashboard
+      - develop
+      - 'release/**'
+      - main
+
+  pull_request:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+
+  # ---------------- SECURITY SCAN ----------------
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks Scan
+        uses: gitleaks/gitleaks-action@v2
+
+      - name: SonarQube Scan
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.projectKey=nextops-dashboard
+
+      - name: Trivy Filesystem Scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+          ignore-unfixed: true
+
+  # ---------------- BUILD ----------------
+  build:
+    name: Build React Application
+    needs: security-scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Application
+        run: npm run build
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nextops-dashboard-build
+          path: dist/
+          retention-days: 5
+
+  # ---------------- DEV DEPLOYMENT ----------------
+  deploy-dev:
+    name: Deploy to DEV
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+
+    environment:
+      name: DEV
+
+    env:
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_PASSWORD: ${{ secrets.VM_PASSWORD }}
+
+    steps:
+      - name: Download Build Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nextops-dashboard-build
+          path: dist/
+
+      - name: Verify DEV Secrets
+        run: |
+          test -n "$VM_HOST" || { echo "DEV VM_HOST is empty"; exit 1; }
+          test -n "$VM_USER" || { echo "DEV VM_USER is empty"; exit 1; }
+          test -n "$VM_PASSWORD" || { echo "DEV VM_PASSWORD is empty"; exit 1; }
+          echo "DEV secrets are available"
+
+      - name: Install Nginx on DEV VM
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ env.VM_HOST }}
+          username: ${{ env.VM_USER }}
+          password: ${{ env.VM_PASSWORD }}
+          port: 22
+          script: |
+            sudo apt-get update
+            sudo apt-get install nginx -y
+            sudo systemctl enable nginx
+            sudo systemctl start nginx
+
+      - name: Copy Build to DEV VM
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ env.VM_HOST }}
+          username: ${{ env.VM_USER }}
+          password: ${{ env.VM_PASSWORD }}
+          port: 22
+          source: "dist/*"
+          target: "/tmp/nextops-dashboard"
+          strip_components: 1
+
+      - name: Deploy DEV Application
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ env.VM_HOST }}
+          username: ${{ env.VM_USER }}
+          password: ${{ env.VM_PASSWORD }}
+          port: 22
+          script: |
+            sudo mkdir -p /var/www/html
+            sudo rm -rf /var/www/html/*
+            sudo cp -r /tmp/nextops-dashboard/. /var/www/html/
+            sudo chown -R www-data:www-data /var/www/html
+            sudo nginx -t
+            sudo systemctl reload nginx
+            echo "DEV deployment successful"
+
+  # ---------------- QA DEPLOYMENT ----------------
+  deploy-qa:
+    name: Deploy to QA
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0'
+    runs-on: ubuntu-latest
+
+    environment:
+      name: QA-environment
+
+    env:
+      QA_HOST: ${{ secrets.QA_HOST }}
+      QA_USERNAME: ${{ secrets.QA_USERNAME }}
+      QA_PASSWORD: ${{ secrets.QA_PASSWORD }}
+
+    steps:
+      - name: Download Build Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nextops-dashboard-build
+          path: dist/
+
+      - name: Verify QA Secrets
+        run: |
+          test -n "$QA_HOST" || { echo "QA_HOST is empty"; exit 1; }
+          test -n "$QA_USERNAME" || { echo "QA_USERNAME is empty"; exit 1; }
+          test -n "$QA_PASSWORD" || { echo "QA_PASSWORD is empty"; exit 1; }
+          echo "QA secrets are available"
+
+      - name: Install Nginx on QA VM
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ env.QA_HOST }}
+          username: ${{ env.QA_USERNAME }}
+          password: ${{ env.QA_PASSWORD }}
+          port: 22
+          script: |
+            sudo apt-get update
+            sudo apt-get install nginx -y
+            sudo systemctl enable nginx
+            sudo systemctl start nginx
+
+      - name: Copy Build to QA VM
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ env.QA_HOST }}
+          username: ${{ env.QA_USERNAME }}
+          password: ${{ env.QA_PASSWORD }}
+          port: 22
+          source: "dist/*"
+          target: "/tmp/nextops-dashboard"
+          strip_components: 1
+
+      - name: Deploy QA Application
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ env.QA_HOST }}
+          username: ${{ env.QA_USERNAME }}
+          password: ${{ env.QA_PASSWORD }}
+          port: 22
+          script: |
+            sudo mkdir -p /var/www/html
+            sudo rm -rf /var/www/html/*
+            sudo cp -r /tmp/nextops-dashboard/. /var/www/html/
+            sudo chown -R www-data:www-data /var/www/html
+            sudo nginx -t
+            sudo systemctl reload nginx
+            echo "QA deployment successful"
+
+  # ---------------- PROD DEPLOYMENT ----------------
+  deploy-prod:
+    name: Deploy to PROD
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    environment:
+      name: production
+
+    env:
+      PROD_HOST: ${{ secrets.PROD_HOST }}
+      PROD_USERNAME: ${{ secrets.PROD_USERNAME }}
+      PROD_PASSWORD: ${{ secrets.PROD_PASSWORD }}
+
+    steps:
+      - name: Download Build Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nextops-dashboard-build
+          path: dist/
+
+      - name: Verify PROD Secrets
+        run: |
+          test -n "$PROD_HOST" || { echo "PROD_HOST is empty"; exit 1; }
+          test -n "$PROD_USERNAME" || { echo "PROD_USERNAME is empty"; exit 1; }
+          test -n "$PROD_PASSWORD" || { echo "PROD_PASSWORD is empty"; exit 1; }
+          echo "PROD secrets are available"
+
+      - name: Install Nginx on PROD VM
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ env.PROD_HOST }}
+          username: ${{ env.PROD_USERNAME }}
+          password: ${{ env.PROD_PASSWORD }}
+          port: 22
+          script: |
+            sudo apt-get update
+            sudo apt-get install nginx -y
+            sudo systemctl enable nginx
+            sudo systemctl start nginx
+
+      - name: Copy Build to PROD VM
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ env.PROD_HOST }}
+          username: ${{ env.PROD_USERNAME }}
+          password: ${{ env.PROD_PASSWORD }}
+          port: 22
+          source: "dist/*"
+          target: "/tmp/nextops-dashboard"
+          strip_components: 1
+
+      - name: Deploy PROD Application
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ env.PROD_HOST }}
+          username: ${{ env.PROD_USERNAME }}
+          password: ${{ env.PROD_PASSWORD }}
+          port: 22
+          script: |
+            sudo mkdir -p /var/www/html
+            sudo rm -rf /var/www/html/*
+            sudo cp -r /tmp/nextops-dashboard/. /var/www/html/
+            sudo chown -R www-data:www-data /var/www/html
+            sudo nginx -t
+            sudo systemctl reload nginx
+            echo "PROD deployment successful"
